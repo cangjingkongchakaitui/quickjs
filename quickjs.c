@@ -572,6 +572,7 @@ struct JSContext {
        - the prototype of Object.prototype is null (always true as it is immutable)
     */
     uint8_t std_array_prototype : 1;
+    uint8_t can_compile_strings : 1;
 
     JSShape *array_shape;   /* initial shape for Array objects */
     JSShape *arguments_shape;  /* shape for arguments objects */
@@ -3056,6 +3057,7 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
         return NULL;
     }
     ctx->rt = rt;
+    ctx->can_compile_strings = true;
     list_add_tail(&ctx->link, &rt->context_list);
     for(i = 0; i < rt->class_count; i++)
         ctx->class_proto[i] = JS_NULL;
@@ -3118,6 +3120,11 @@ void *JS_GetContextOpaque(JSContext *ctx)
 void JS_SetContextOpaque(JSContext *ctx, void *opaque)
 {
     ctx->user_opaque = opaque;
+}
+
+void JS_SetCanCompileStrings(JSContext *ctx, bool can_compile_strings)
+{
+    ctx->can_compile_strings = can_compile_strings;
 }
 
 /* set the new value and free the old value after (freeing the value
@@ -38919,6 +38926,10 @@ static int js_ensure_can_compile(JSContext *ctx, const JSCompileInfo *info)
 {
     JSRuntime *rt = ctx->rt;
 
+    if (!ctx->can_compile_strings) {
+        js_throw_eval_error(ctx, "string compilation is disabled");
+        return -1;
+    }
     if (!rt->dynamic_code_hooks.ensure_can_compile)
         return 0;
     if (!rt->dynamic_code_hooks.ensure_can_compile(ctx, info,
@@ -43127,7 +43138,7 @@ static JSValue js_function_constructor(JSContext *ctx, JSValueConst new_target,
     if (JS_IsException(s))
         goto fail2;
 
-    if (ctx->rt->dynamic_code_hooks.ensure_can_compile) {
+    if (!ctx->can_compile_strings || ctx->rt->dynamic_code_hooks.ensure_can_compile) {
         // the hook sees the source text without the parentheses
         p = JS_VALUE_GET_STRING(s);
         code = js_sub_string(ctx, p, 1, p->len - 1);
